@@ -1,0 +1,77 @@
+version: '3.8'
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: appliance-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: root123456
+      MYSQL_DATABASE: appliance_recommend
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./backend/sql/schema.sql:/docker-entrypoint-initdb.d/schema.sql
+    networks:
+      - appliance-network
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot123456"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  python-service:
+    build:
+      context: ./algorithm-service
+      dockerfile: Dockerfile
+    container_name: appliance-python
+    ports:
+      - "5000:5000"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks:
+      - appliance-network
+    environment:
+      - FLASK_ENV=production
+    volumes:
+      - ./algorithm-service/models:/app/models
+
+  java-service:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: appliance-java
+    ports:
+      - "8080:8080"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      python-service:
+        condition: service_started
+    networks:
+      - appliance-network
+    environment:
+      - SPRING_DATASOURCE_URL=jdbc:mysql://mysql:3306/appliance_recommend?useUnicode=true&characterEncoding=utf-8&useSSL=false&serverTimezone=Asia/Shanghai
+      - SPRING_DATASOURCE_USERNAME=root
+      - SPRING_DATASOURCE_PASSWORD=root123456
+      - RECOMMENDATION_SERVICE_URL=http://python-service:5000
+
+  vue-frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: appliance-vue
+    ports:
+      - "5173:5173"
+    depends_on:
+      - java-service
+    networks:
+      - appliance-network
+
+volumes:
+  mysql-data:
+
+networks:
+  appliance-network:
+    driver: bridge
